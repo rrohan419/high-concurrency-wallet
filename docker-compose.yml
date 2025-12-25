@@ -1,0 +1,79 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: wallet-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-walletdb}
+      POSTGRES_USER: ${POSTGRES_USER:-walletuser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-walletpass}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-walletuser} -d ${POSTGRES_DB:-walletdb}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - wallet-network
+
+  wallet-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: wallet-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Database Configuration
+      DATABASE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-walletdb}
+      DATABASE_USERNAME: ${POSTGRES_USER:-walletuser}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-walletpass}
+      DATABASE_POOL_SIZE: ${DATABASE_POOL_SIZE:-20}
+      DATABASE_MIN_IDLE: ${DATABASE_MIN_IDLE:-5}
+      DATABASE_CONNECTION_TIMEOUT: ${DATABASE_CONNECTION_TIMEOUT:-30000}
+      DATABASE_IDLE_TIMEOUT: ${DATABASE_IDLE_TIMEOUT:-600000}
+      DATABASE_MAX_LIFETIME: ${DATABASE_MAX_LIFETIME:-1800000}
+      
+      # Server Configuration
+      SERVER_PORT: ${SERVER_PORT:-8080}
+      SERVER_MAX_THREADS: ${SERVER_MAX_THREADS:-200}
+      SERVER_MIN_THREADS: ${SERVER_MIN_THREADS:-10}
+      SERVER_MAX_CONNECTIONS: ${SERVER_MAX_CONNECTIONS:-10000}
+      SERVER_ACCEPT_COUNT: ${SERVER_ACCEPT_COUNT:-100}
+      
+      # Logging Configuration
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_LEVEL_SPRING: ${LOG_LEVEL_SPRING:-INFO}
+      LOG_LEVEL_HIBERNATE: ${LOG_LEVEL_HIBERNATE:-WARN}
+      
+      # JPA Configuration
+      JPA_SHOW_SQL: ${JPA_SHOW_SQL:-false}
+      
+      # JVM Options
+      JAVA_OPTS: ${JAVA_OPTS:--Xmx512m -Xms256m}
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    networks:
+      - wallet-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  wallet-network:
+    driver: bridge
